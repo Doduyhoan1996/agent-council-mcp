@@ -2,7 +2,15 @@
 
 [Tiếng Việt](README.md) | **English** · [Project README](../README.en.md)
 
-New to the project? Follow the [quickstart](../README.en.md#quickstart) to build it, configure a specialist, and connect an MCP client.
+New to the project? See the [quickstart](../README.en.md#quickstart) or choose one of the guides below.
+
+## User guides
+
+| Guide | Covers |
+| --- | --- |
+| [Installation and MCP connection](guides/installation.md) | Manual Setup, `npx` from GitHub, and `stdio` settings for both methods. |
+| [Configuration](guides/configuration.md) | Choosing an endpoint and model, keeping credentials out of the repo, and overriding per project. |
+| [Your first session](guides/usage.md) | Dispatching a task, reading reports, requesting a revision, and saving a proposal. |
 
 ## Basic Design
 

@@ -1,40 +1,53 @@
-# System Architecture & Specification: `agent-council-mcp`
+# Overview and architecture
 
-## 1. Purpose & Core Objective
-`agent-council-mcp` is a local, cross-platform (macOS, Linux, Windows) **Model Context Protocol (MCP) Multi-Agent Orchestration Hub**. It enables a primary **Orchestrator AI** (running inside MCP clients like Antigravity IDE, VS Code, Cline, or Claude CLI) to delegate deep analysis, codebase auditing, and planning tasks to specialized **Worker AIs** running asynchronously in the background.
+[Tiếng Việt](vi/00-OVERVIEW-AND-ARCHITECTURE.md) | **English** · [Documentation](README.en.md)
 
-### Key Architectural Pillars
-1. **Centralized Hub & Iterative Critique Loop:** The Orchestrator AI curates clean context, dispatches non-blocking tasks to specialists, critiques their v1 reports, triggers multi-round revisions (v2, v3...), and synthesizes a final proposal for human approval.
-2. **Daemon + Thin Proxy Pattern:** A persistent background daemon executes long-running tasks (3–10+ minutes) so tasks survive client disconnects and can be shared across multiple open IDE/CLI sessions.
-3. **Strict Read-Only Sandbox:** Specialist workers operate strictly in read-only mode. They cannot modify files or execute shell commands; they only produce analytical reports and proposed diffs.
-4. **Two-Layer Configuration Override:** Global configuration (`~/.agent-council/agents.json`) merged with project-level overrides (`<projectRoot>/.agent-council/agents.json`).
-5. **Markdown Audit Trail & OS Notifications:** Every brief, specialist draft, manager critique, and final proposal is persisted as human-readable Markdown inside `<projectRoot>/.agent-council/runs/<session-id>/` alongside native OS desktop notifications.
+## 1. Purpose and workflow
 
----
+`agent-council-mcp` is a local orchestration hub for Model Context Protocol (MCP) clients. The primary agent (the orchestrator) curates a brief and delegates analysis or planning to specialist models. Specialists return reports, not applied changes.
 
-## 2. Technology Stack
-* **Runtime & Language:** Node.js (>= 20 LTS) with TypeScript (compiled to ESM/CJS CLI binary).
-* **MCP SDK:** `@modelcontextprotocol/sdk` (supporting `stdio` for client proxy and local HTTP/IPC for daemon communication).
-* **Database:** SQLite via `better-sqlite3` in `WAL` (Write-Ahead Logging) mode for concurrent reads/writes across async workers.
-* **LLM Abstraction:** OpenAI-compatible HTTP client / Vercel AI SDK (`ai` + `@ai-sdk/openai-compatible`) supporting independent `baseUrl`, `apiKey`, and `model` per specialist (including local Ollama endpoints).
-* **Schema Validation:** `zod` for MCP tool input validation and config parsing.
-* **Desktop Notifications:** `node-notifier` for cross-platform native alerts.
+1. The orchestrator creates a session with a goal, a curated summary, and an optional list of relevant files.
+2. It dispatches tasks with instructions and optional focus files. The daemon starts work asynchronously and returns a task ID without waiting for the report.
+3. The orchestrator polls task status, reads saved reports, and may request revisions with critique feedback. The default limit is three report versions per task, including the initial report.
+4. The orchestrator synthesizes the results and finalizes the session by saving `FINAL-PROPOSAL.md` for human review. Finalization does not wait for unfinished tasks or apply the proposal; checking task status and seeking approval are the orchestrator's responsibility.
 
----
+## 2. Technology stack
 
-## 3. Process Topology
+| Area | Implementation |
+| --- | --- |
+| Runtime | Node.js 20 or newer; TypeScript compiled to ESM in `dist/`. |
+| Client transport | `@modelcontextprotocol/sdk` serves MCP over `stdio`. |
+| Daemon transport | Internal loopback HTTP via `node:http`. |
+| State | SQLite via `better-sqlite3`, with WAL and foreign keys enabled. |
+| Model calls | The `openai` SDK calls OpenAI-compatible Chat Completions endpoints with per-specialist `baseUrl`, `apiKey`, and `model`. The endpoint needs to support the tool-calling interface used by the worker. |
+| Configuration | `zod` validates the merged configuration. The proxy advertises JSON input schemas for MCP tools. |
+| Desktop alerts | `node-notifier` attempts optional notifications when a revision completes or a session is finalized. Polling does not depend on them. |
+
+## 3. Process topology
 
 ```text
-[MCP Client: Antigravity / Cline / Claude CLI]
-       │ (stdio JSON-RPC)
-       ▼
-[Thin CLI Proxy: `agent-council-mcp connect`]
-       │ (Local HTTP / Unix Socket / Named Pipe on 127.0.0.1)
-       ▼
-[Background Daemon: `agent-council-mcp daemon`]
-  ├── Config Resolver (Global + Project Deep Merge)
-  ├── SQLite State Engine (~/.agent-council/state/council.db)
-  ├── Read-Only FS Sandbox (Path traversal & secret file guard)
-  ├── Async Worker Pool (Concurrent LLM execution + internal read tools)
-  ├── Markdown Artifact Writer (<projectRoot>/.agent-council/runs/...)
-  └── OS Notifier (Desktop alerts on completion)
+MCP Client
+  |
+  | MCP / stdio
+  v
+Proxy (agent-council-mcp connect)
+  |
+  | Internal HTTP / loopback
+  v
+Daemon (agent-council-mcp daemon)
+  |-- Config Resolver
+  |-- SQLite State Store
+  |-- Worker Runner + Read-only Tools --> Configured Model Endpoint
+  |-- Markdown Writer
+  `-- Desktop Notifier
+```
+
+The proxy checks whether the daemon is running on the globally configured port and starts it as a detached process if needed. Multiple clients using that port can share the daemon. Work can outlive a client disconnect as long as the daemon stays alive; the daemon does not resume in-flight work after a restart. The HTTP interface is for local use, not remote or multi-tenant deployment.
+
+The daemon resolves global and project configuration, tracks sessions, tasks, and revisions in `~/.agent-council/state/council.db`, and writes human-readable files to `<projectRoot>/.agent-council/runs/<session-id>/`. See the [configuration and storage specification](01-CONFIG-AND-STORAGE-SPEC.md) for merge rules and persistence details.
+
+## 4. Trust boundary and current limits
+
+- Use trusted workspaces. The session brief, task instructions, selected file content, history used for revisions, and results from the worker's read tools can be sent to the configured model endpoint. Review the context and provider before dispatch.
+- The worker's tools can read, list, and search; they do not expose shell execution or workspace editing. They enforce application-level checks, not operating-system isolation. They are not a security boundary for untrusted workspaces. The daemon itself writes session artifacts and can update `.gitignore`.
+- Workers run asynchronously inside the daemon, not in isolated processes or a bounded worker pool. `maxConcurrentWorkers` and `taskTimeoutSeconds` are not enforced; `provider.timeoutSeconds` configures the SDK request timeout, not a deadline for the whole task.

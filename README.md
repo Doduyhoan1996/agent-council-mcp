@@ -1,182 +1,94 @@
 # agent-council-mcp
 
-**Local Async Multi-Agent Orchestration Hub via Model Context Protocol (MCP)**
+**Tiếng Việt** | [English](README.en.md) · [Tài liệu](docs/README.md)
 
-`agent-council-mcp` cho phép AI điều phối chính (**Orchestrator AI** trên Antigravity IDE, Cline, Claude CLI, v.v.) giao các tác vụ phân tích kiến trúc, kiểm toán bảo mật/hiệu năng hoặc review codebase cho nhiều **Worker AI chuyên môn** chạy bất đồng bộ ở chế độ **Read-Only Sandbox**, hỗ trợ phản biện nhiều vòng (`v1 -> v2 -> v3`) và lưu vết toàn bộ dưới dạng Markdown + SQLite.
+`agent-council-mcp` là hub điều phối AI chạy cục bộ qua Model Context Protocol (MCP). Một AI điều phối có thể giao việc phân tích hoặc review cho các AI chuyên gia chạy bất đồng bộ, đọc kết quả, yêu cầu phản biện ở phiên bản tiếp theo và tổng hợp đề xuất để người dùng duyệt. Daemon lưu trạng thái trong SQLite và ghi báo cáo Markdown vào workspace.
 
----
+> Chỉ dùng với workspace tin cậy. Brief, nội dung tệp được chọn và kết quả đọc của worker có thể được gửi tới endpoint mô hình bạn cấu hình. Bộ công cụ của worker chỉ đọc, không phải sandbox cấp hệ điều hành; daemon vẫn ghi báo cáo cục bộ và có thể cập nhật `.gitignore` hiện có. Xem [phạm vi và giới hạn của sandbox](docs/vi/03-SANDBOX-WORKER-AND-ORCHESTRATOR-PROMPT.md).
 
-## Kiến trúc & Tính năng chính
+## Bắt đầu nhanh
 
-- **Daemon + Thin Proxy:** `agent-council-mcp connect` chạy qua `stdio` để giao tiếp với MCP Client và tự động khởi chạy Background Daemon (`127.0.0.1:49152`), giúp các tác vụ chạy ngầm bền bỉ ngay cả khi client ngắt kết nối.
-- **Read-Only Sandbox:** Worker AI chỉ có 3 công cụ đọc nội bộ (`sandbox_read_file`, `sandbox_list_directory`, `sandbox_grep_files`) với kiểm tra path traversal, danh sách file bị chặn (`.env*`, `*.pem`, `*.key`, `.git/**`...), whitelist phần mở rộng và giới hạn dung lượng đọc.
-- **Cấu hình 2 tầng (Global + Project Override):** Hợp nhất `~/.agent-council/agents.json` và `<projectRoot>/.agent-council/agents.json`, hỗ trợ biến môi trường `${VAR_NAME}` từ `~/.agent-council/.env`.
-- **8 MCP Tools tinh gọn:**
-  - `council_list_specialists`
-  - `council_create_session`
-  - `council_dispatch_task`
-  - `council_poll_tasks`
-  - `council_read_report`
-  - `council_critique_task`
-  - `council_cancel_task`
-  - `council_finalize_session`
-- **Audit Trail & OS Notification:** Lưu trạng thái vào `~/.agent-council/state/council.db` (SQLite WAL), xuất báo cáo Markdown theo thứ tự vào `<projectRoot>/.agent-council/runs/<session-id>/`, và thông báo desktop khi hoàn tất.
+### 1. Build từ mã nguồn
 
----
-
-## Yêu cầu hệ thống
-
-- **Node.js** `>= 20.0.0`
-- **npm** (đi kèm Node.js)
-- Endpoint LLM tương thích chuẩn OpenAI (OpenAI, gateway nội bộ, hoặc Ollama local)
-
----
-
-## Cài đặt & Build
+Cần Node.js **20 trở lên**, npm và một endpoint tương thích OpenAI Chat Completions; hãy chọn mô hình có hỗ trợ gọi công cụ. Từ thư mục gốc của repo đã clone:
 
 ```bash
-# 1. Cài đặt dependencies
-npm install
-
-# 2. Biên dịch TypeScript -> dist/
+npm ci
 npm run build
-
-# 3. Link lệnh global `agent-council-mcp`
-npm link
-
-# 4. Khởi tạo thư mục cấu hình mặc định (~/.agent-council/)
-agent-council-mcp init
+node dist/index.js init
 ```
 
-Sau bước 4, file cấu hình mặc định được tạo tại `~/.agent-council/agents.json`.
+`init` tạo `~/.agent-council/agents.json` nếu chưa có. Lệnh này không cài đặt hay khởi động endpoint mô hình. Nếu muốn dùng lệnh `agent-council-mcp` thay cho `node dist/index.js`, chạy `npm link` trong repo.
 
-### Bảo vệ khi push Git
+### 2. Cấu hình một chuyên gia
 
-Sau mỗi lần clone, bật hook cho repo này:
-
-```bash
-git config --local core.hooksPath .githooks
-```
-
-`.gitignore` loại trừ file cấu hình cục bộ, khóa riêng tư, dữ liệu chạy và thư mục build/cài dependency. Hook `pre-push` dùng các quy tắc trong `.gitignore` ở thư mục gốc để chặn cả file bị thêm bằng `git add -f`, kể cả khi file đã bị xóa ở một commit sau đó. Nếu bị chặn, cần bỏ file khỏi các commit sắp push, không chỉ xóa khỏi thư mục làm việc.
-
-Hook chạy cục bộ và chỉ kiểm tra đường dẫn, không quét token trong nội dung file. Với các file mẫu như `.env.example`, chỉ dùng giá trị giả. Để bảo vệ mọi người dùng, hãy bật tính năng chặn secret khi push trên máy chủ Git nếu có.
-
----
-
-## Cấu hình
-
-### 1. Cấu hình Toàn cục (`~/.agent-council/agents.json`)
-
-Chỉnh sửa `~/.agent-council/agents.json` để khai báo các specialist AI của bạn:
+Trong `~/.agent-council/agents.json`, tìm specialist có `id` là `architect`. Giữ các trường khác của specialist và sửa phần `provider` để trỏ tới endpoint của bạn. Ví dụ dưới đây chỉ là nội dung của `provider`; hãy thay địa chỉ và tên mô hình trước khi sử dụng:
 
 ```json
 {
-  "version": "1.0",
-  "hubSettings": {
-    "daemonPort": 49152,
-    "maxConcurrentWorkers": 3,
-    "maxCritiqueRounds": 3,
-    "taskTimeoutSeconds": 420,
-    "enableDesktopNotification": true,
-    "autoIgnoreRunsDir": true,
-    "globalBlockedPaths": [
-      "**/.env*",
-      "**/*.pem",
-      "**/*.key",
-      "**/.git/**",
-      "**/node_modules/**",
-      "**/vendor/**"
-    ]
-  },
-  "specialists": [
-    {
-      "id": "architect",
-      "enabled": true,
-      "name": "System Architect",
-      "role": "Designs module architecture, database schemas, and evaluates system-wide impact.",
-      "provider": {
-        "protocol": "openai-compatible",
-        "baseUrl": "https://api.example.com/v1",
-        "apiKey": "${COUNCIL_ARCHITECT_KEY}",
-        "model": "claude-sonnet-4-6",
-        "temperature": 0.2,
-        "maxTokens": 16384,
-        "timeoutSeconds": 300
-      },
-      "sandbox": {
-        "mode": "read-only",
-        "allowedExtensions": [".ts", ".js", ".vue", ".php", ".sql", ".json", ".yaml", ".md"],
-        "maxFilesPerTask": 60,
-        "maxTotalBytes": 1048576
-      },
-      "systemPrompt": "You are a Principal Software Architect operating in read-only mode..."
-    }
-  ]
+  "protocol": "openai-compatible",
+  "baseUrl": "https://llm.example.invalid/v1",
+  "apiKey": "${COUNCIL_ARCHITECT_KEY}",
+  "model": "your-tool-capable-model"
 }
 ```
 
-### 2. Lưu API Key an toàn (`~/.agent-council/.env`)
+Nếu endpoint yêu cầu khóa, tạo `~/.agent-council/.env` và đặt biến sau, thay giá trị mẫu bằng khóa của bạn. Không đưa khóa thật vào repo.
 
 ```dotenv
-COUNCIL_ARCHITECT_KEY=sk-your-key-here
+COUNCIL_ARCHITECT_KEY=replace-with-your-key
 ```
 
-### 3. Ghi đè theo từng dự án (`<projectRoot>/.agent-council/agents.json`)
+Có thể giữ mẫu Ollama mà `init` tạo nếu endpoint cục bộ đã chạy và có sẵn mô hình đã khai báo. Xem [cấu hình và lưu trữ](docs/vi/01-CONFIG-AND-STORAGE-SPEC.md) để biết các tùy chọn, thứ tự ưu tiên và cách ghi đè theo dự án.
 
-Bạn có thể tạo file `.agent-council/agents.json` ngay trong thư mục gốc dự án để:
-- Thay đổi `model` hoặc `systemPrompt` cho một `id` có sẵn.
-- Tắt một specialist bằng `"enabled": false`.
-- Bổ sung specialist mới dành riêng cho dự án đó.
+### 3. Kết nối client MCP qua `stdio`
 
----
-
-## Kết nối vào MCP Client
-
-Thêm cấu hình sau vào file cấu hình MCP của client bạn đang dùng (Antigravity, Cline, Claude CLI, Cursor, v.v.):
+Đăng ký server `agent-council` ở chế độ `stdio` trong client MCP. Vị trí file cấu hình và cấu trúc bao ngoài phụ thuộc vào client; ví dụ này dùng `mcpServers`. Thay đường dẫn mẫu bằng đường dẫn tuyệt đối tới `dist/index.js`:
 
 ```json
 {
   "mcpServers": {
     "agent-council": {
-      "command": "agent-council-mcp",
-      "args": ["connect"]
+      "command": "node",
+      "args": ["/absolute/path/to/agent-council-mcp/dist/index.js", "connect"]
     }
   }
 }
 ```
 
-*(Nếu chưa chạy `npm link`, có thể dùng `"command": "node"` với `"args": ["/duong/dan/toi/agent-council-mcp/dist/index.js", "connect"]`.)*
+Nếu đã chạy `npm link` và client tìm thấy lệnh trên `PATH`, dùng `"command": "agent-council-mcp"` và `"args": ["connect"]`. Proxy tự dùng lại hoặc khởi động daemon cục bộ. Cổng HTTP của daemon là kênh nội bộ, không phải endpoint MCP để đăng ký trong client.
 
----
+### 4. Chạy thử một tác vụ nhỏ
 
-## Quy trình làm việc chuẩn (Orchestrator Workflow)
+Mở một workspace tin cậy và chọn một tệp Markdown ngắn không chứa thông tin nhạy cảm. Chẳng hạn, bạn có thể yêu cầu AI điều phối tóm tắt `README.md` bằng specialist `architect` và cho biết vị trí báo cáo. Luồng gọi công cụ là:
 
-MCP Server đã nhúng sẵn `instructions` cho AI điều phối:
+1. `council_list_specialists` với `projectRoot` là đường dẫn tuyệt đối của workspace mà daemon truy cập được.
+2. `council_create_session` với mục tiêu và ngữ cảnh ngắn; dùng `sessionId` trả về để gọi `council_dispatch_task`. Nếu worker cần đọc `README.md`, truyền nó trong `focusFiles` dưới dạng đường dẫn tương đối.
+3. `council_poll_tasks` cho đến khi tác vụ kết thúc. Khi `COMPLETED`, gọi `council_read_report`; nếu `FAILED` hoặc `CANCELLED`, xem trạng thái và thông tin lỗi thay vì tiếp tục chờ. Không cần chờ thông báo desktop.
 
-1. **Curate First:** AI quản lý tự lọc file liên quan và tóm tắt ngữ cảnh sạch.
-2. **Initialize Session:** Gọi `council_list_specialists` -> `council_create_session` (tạo `00-brief.md`).
-3. **Dispatch Asynchronously:** Gọi `council_dispatch_task` cho 1 hoặc nhiều specialist chạy song song ở nền.
-4. **Monitor:** Gọi `council_poll_tasks` theo dõi tiến độ cho tới khi `COMPLETED`.
-5. **Critique & Iterate:** Gọi `council_read_report`, phản biện bằng `council_critique_task` để tạo `v2`, `v3`...
-6. **Finalize:** Gọi `council_finalize_session` để xuất `FINAL-PROPOSAL.md` và gửi thông báo desktop.
+Báo cáo được lưu tại `<projectRoot>/.agent-council/runs/<sessionId>/`. Khi cần, dùng `council_critique_task` để yêu cầu phiên bản mới và `council_finalize_session` để ghi `FINAL-PROPOSAL.md`. Xem [đặc tả 8 công cụ MCP](docs/vi/02-MCP-TOOLS-AND-PROTOCOL.md).
 
----
-
-## Các lệnh CLI
+## Lệnh CLI
 
 | Lệnh | Mô tả |
-| :--- | :--- |
-| `agent-council-mcp init` | Khởi tạo `~/.agent-council/` và file `agents.json` mẫu |
-| `agent-council-mcp connect` | Chạy MCP stdio proxy (tự động spawn daemon nếu chưa chạy) |
-| `agent-council-mcp daemon` | Chạy trực tiếp HTTP daemon trên `127.0.0.1:<daemonPort>` |
+| --- | --- |
+| `agent-council-mcp init` | Tạo thư mục và cấu hình mẫu toàn cục nếu chưa có. |
+| `agent-council-mcp connect` | Chạy proxy MCP qua `stdio`; đây là chế độ mặc định. |
+| `agent-council-mcp daemon` | Chạy daemon HTTP cục bộ trực tiếp. |
 
----
+Nếu không dùng `npm link`, thay `agent-council-mcp` trong các lệnh trên bằng `node dist/index.js` khi đang ở thư mục repo.
 
-## Tài liệu thiết kế chi tiết
+## Tài liệu
 
-- [docs/00-OVERVIEW-AND-ARCHITECTURE.md](docs/00-OVERVIEW-AND-ARCHITECTURE.md)
-- [docs/01-CONFIG-AND-STORAGE-SPEC.md](docs/01-CONFIG-AND-STORAGE-SPEC.md)
-- [docs/02-MCP-TOOLS-AND-PROTOCOL.md](docs/02-MCP-TOOLS-AND-PROTOCOL.md)
-- [docs/03-SANDBOX-WORKER-AND-ORCHESTRATOR-PROMPT.md](docs/03-SANDBOX-WORKER-AND-ORCHESTRATOR-PROMPT.md)
-- [docs/04-IMPLEMENTATION-ROADMAP-AND-STRUCTURE.md](docs/04-IMPLEMENTATION-ROADMAP-AND-STRUCTURE.md)
+- [Mục lục tiếng Việt](docs/README.md)
+- [Mục lục tiếng Anh](docs/README.en.md)
+
+## Dành cho người đóng góp
+
+Sau khi clone, có thể bật hook `pre-push` cục bộ của repo:
+
+```bash
+git config --local core.hooksPath .githooks
+```
+
+Hook kiểm tra đường dẫn trong các commit sắp push theo `.gitignore` ở gốc repo, kể cả tệp đã bị thêm cưỡng bức hoặc bị xóa ở commit sau. Nếu hook chặn push, hãy loại tệp khỏi các commit liên quan, không chỉ xóa khỏi thư mục làm việc. Hook không quét bí mật trong nội dung tệp; chỉ dùng giá trị giả trong các tệp cấu hình mẫu.

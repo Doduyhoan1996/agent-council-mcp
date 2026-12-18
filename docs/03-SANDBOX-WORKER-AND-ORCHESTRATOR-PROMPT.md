@@ -1,47 +1,36 @@
-# Sandbox Security, Worker Execution & Orchestrator Prompt
+# Worker Sandbox, Execution, and Orchestrator Instructions
 
-## 1. Read-Only Sandbox Rules
-Specialist workers run inside a restricted tool-calling loop with **zero write or shell execution capabilities**.
+[Tiếng Việt](vi/03-SANDBOX-WORKER-AND-ORCHESTRATOR-PROMPT.md) | **English** · [Documentation](README.en.md)
 
-### Internal Tools Exposed to Specialist Workers
-1. `sandbox_read_file(relativePath: string, startLine?: number, endLine?: number)`
-2. `sandbox_grep_files(pattern: string, subDirectory?: string)`
-3. `sandbox_list_directory(subDirectory?: string)`
+## 1. Read-only worker tools
 
-### Security Enforcement Layers
-Before executing any internal read tool, `SandboxGuard` validates:
-1. **Path Containment:** Resolve `targetPath = path.resolve(projectRoot, relativePath)`. Verify `targetPath.startsWith(path.resolve(projectRoot) + path.sep)`. Reject any `..` traversal or symlink escaping `projectRoot`.
-2. **Blocked Glob Match:** Reject if `relativePath` matches any pattern in `hubSettings.globalBlockedPaths` (`.env*`, `*.pem`, `*.key`, `.git/**`, etc.).
-3. **Extension Whitelist:** Unless `allowedExtensions` contains `"*"`, reject files whose extension is not listed.
-4. **Byte & File Quotas:** Track cumulative bytes read per task revision. Reject further reads if `maxTotalBytes` or `maxFilesPerTask` is exceeded, instructing the LLM to synthesize with data already gathered.
+The worker model receives three application-level read tools, not shell or file-write tools. This is **not** an operating-system sandbox: workers run inside the daemon, which writes reports and state locally. Use only trusted workspaces and model endpoints. The session brief, selected file contents, and tool outputs can be sent to the model endpoint.
 
----
+[`SandboxGuard`](../src/daemon/sandbox.ts) resolves supplied paths against `projectRoot`, checks lexical containment, and matches normalized relative paths against `hubSettings.globalBlockedPaths`. This check does not verify the canonical filesystem target, so it does not guarantee containment through symlinks. Do not rely on blocked paths or the extension allowlist alone to protect sensitive data.
 
-## 2. Background Worker Execution Loop
-When a task is dispatched or critiqued:
-1. **Context Assembly:** Load `00-brief.md` + contents of `focusFiles` (truncated safely within quota) + previous revisions & critique notes (if `revision > 1`).
-2. **Agentic Tool Loop (Max 8 internal steps):**
-   * Call specialist's configured OpenAI-compatible endpoint (`baseUrl`, `apiKey`, `model`).
-   * If the specialist invokes `sandbox_read_file` or `sandbox_grep_files`, execute via `SandboxGuard`, update `tasks.progress_note` in SQLite, and continue the loop.
-   * When the specialist outputs its final text response, capture token usage and elapsed duration.
-3. **Artifact Persistence:**
-   * Write report to `<projectRoot>/.agent-council/runs/<sessionId>/<seq>-<specialistId>-v<rev>.md` with YAML frontmatter (model, tokens, duration, timestamp).
-   * Insert record into `revisions` table and update `tasks.status = 'COMPLETED'`.
-   * Optionally trigger a subtle OS notification if configured.
+| Tool | Enforced limits |
+| --- | --- |
+| `sandbox_read_file(relativePath: string, startLine?: number, endLine?: number)` | Applies `allowedExtensions` (`"*"` permits all extensions) and the per-revision `maxFilesPerTask` and `maxTotalBytes` counters. Successful reads count individually, including repeated reads of the same file. The byte counter covers returned text, not how much the daemon reads from disk. Preloading `focusFiles` and later file reads share these counters within a revision. |
+| `sandbox_grep_files(pattern: string, subDirectory?: string)` | Recursively searches regular files with a case-insensitive regex, filters blocked entries, skips files over 512 KiB, and returns up to 50 matches with snippets capped at 160 characters. It does not apply `allowedExtensions`, `maxFilesPerTask`, or `maxTotalBytes`. |
+| `sandbox_list_directory(subDirectory?: string)` | Lists immediate entries in an allowed directory and filters blocked entries. It does not apply `allowedExtensions`, `maxFilesPerTask`, or `maxTotalBytes`. |
 
----
+Both directory tools default `subDirectory` to `"."`. These limits are not a single shared read budget across all three tools.
 
-## 3. Built-in MCP Server `instructions` (For the Orchestrator AI)
-Embed the following protocol inside the MCP `Server` initialization `instructions` field so any connected client (Antigravity, Cline, Claude CLI) automatically follows the workflow:
+## 2. Asynchronous worker execution
 
-```text
-You are connected to `agent-council-mcp`, an asynchronous multi-agent orchestration hub.
-When handling complex architectural design, large codebase analysis, or multi-perspective reviews, follow this mandatory workflow:
+[`WorkerRunner.runRevisionAsync()`](../src/daemon/worker-runner.ts) schedules the revision in the daemon with `setImmediate`; it does not create an isolated worker process.
 
-1. CURATE FIRST (Noise Filtering): Do NOT dump raw directories into specialist tasks. First inspect the user's request, search/filter the codebase yourself, and identify only the relevant files and core constraints.
-2. INITIALIZE SESSION: Call `council_list_specialists` to see available roles, then call `council_create_session` with your clean summary and curated file list.
-3. DISPATCH ASYNCHRONOUSLY: Call `council_dispatch_task` to assign focused work to 1 or more specialists. Because dispatch is non-blocking, you can continue other preparatory work or dispatch parallel tasks immediately.
-4. MONITOR PROGRESS: Periodically call `council_poll_tasks` until tasks reach `COMPLETED`.
-5. CRITIQUE & ITERATE: Call `council_read_report` to inspect each specialist's v1 plan. Critically evaluate for edge cases, security flaws, or missing requirements. If improvements are needed, call `council_critique_task` with concrete feedback so the specialist produces a stronger v2/v3 revision.
-6. SYNTHESIZE & SEEK APPROVAL: Once satisfied, call `council_finalize_session` to generate `FINAL-PROPOSAL.md` and notify the user. Present a clear executive summary to the user and WAIT for explicit user approval before modifying any project files.
-```
+1. **Assemble context.** Use the stored session brief and task instructions, and attempt to preload `focusFiles` with the read policy. Skipped files are noted. On critique, the preload list comes from `additionalFiles`; saved revisions and critique feedback are appended to the model context.
+2. **Call the model.** Use the configured OpenAI-compatible endpoint and model. A revision runs at most eight model-call iterations; a response can request multiple tools in one iteration. Successful tool calls update `progressNote`; tool errors are returned to the model as text. `provider.timeoutSeconds` sets the SDK timeout per request, not a deadline for the whole task. The daemon does not enforce `hubSettings.maxConcurrentWorkers` or `hubSettings.taskTimeoutSeconds`.
+3. **Persist the result.** Write `<projectRoot>/.agent-council/runs/<sessionId>/<seq>-<specialistId>-v<revision>.md` with YAML metadata; store the report and metrics in `revisions`, mark the task `COMPLETED`, and optionally request a desktop notification. `COMPLETED` means the revision was saved, not that its quality or content was validated. A model execution error normally sets `FAILED`; poll instead of relying on notifications.
+
+## 3. Embedded orchestrator instructions
+
+The [MCP proxy](../src/proxy/stdio-proxy.ts) supplies [`ORCHESTRATOR_INSTRUCTIONS`](../src/mcp/instructions.ts) through the MCP server's `instructions` field. That source defines the embedded prompt; following it depends on the client. The practical workflow is:
+
+1. Curate the goal, constraints, and relevant paths before calling `council_list_specialists` and `council_create_session`.
+2. Assign focused work with `council_dispatch_task`. Check `council_poll_tasks` until each task reaches `COMPLETED`, `FAILED`, or `CANCELLED`; do not treat all terminal states as successful.
+3. Inspect saved reports with `council_read_report` and use `council_critique_task` for targeted revisions when needed.
+4. Synthesize findings with `council_finalize_session`, show the user the summary and `FINAL-PROPOSAL.md`, and wait for explicit approval before implementing changes. The daemon does not enforce this approval step; it already writes its own artifacts during the workflow.
+
+See the [MCP tool reference](02-MCP-TOOLS-AND-PROTOCOL.md) for arguments and response fields.

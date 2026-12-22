@@ -24,7 +24,15 @@ agent-council-mcp/
 │   ├── 02-MCP-TOOLS-AND-PROTOCOL.md
 │   ├── 03-SANDBOX-WORKER-AND-ORCHESTRATOR-PROMPT.md
 │   ├── 04-IMPLEMENTATION-ROADMAP-AND-STRUCTURE.md
+│   ├── guides/
+│   │   ├── configuration.md
+│   │   ├── installation.md
+│   │   └── usage.md
 │   ├── vi/
+│   │   ├── guides/
+│   │   │   ├── configuration.md
+│   │   │   ├── installation.md
+│   │   │   └── usage.md
 │   │   ├── 00-OVERVIEW-AND-ARCHITECTURE.md
 │   │   ├── 01-CONFIG-AND-STORAGE-SPEC.md
 │   │   ├── 02-MCP-TOOLS-AND-PROTOCOL.md
@@ -67,4 +75,4 @@ agent-council-mcp/
 
 ## 4. Build and connect
 
-See the [repository quickstart](../README.en.md) for building from a clone and configuring a generic MCP `stdio` client. Use the [tool reference](02-MCP-TOOLS-AND-PROTOCOL.md) for the session workflow and payloads.
+See the [installation guide](guides/installation.md) for Manual Setup and `npx` from GitHub, including generic MCP `stdio` configuration for each method. Use the [tool reference](02-MCP-TOOLS-AND-PROTOCOL.md) for the session workflow and payloads.

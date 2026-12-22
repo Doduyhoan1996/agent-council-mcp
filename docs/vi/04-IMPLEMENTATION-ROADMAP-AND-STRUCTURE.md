@@ -24,7 +24,15 @@ agent-council-mcp/
 │   ├── 02-MCP-TOOLS-AND-PROTOCOL.md
 │   ├── 03-SANDBOX-WORKER-AND-ORCHESTRATOR-PROMPT.md
 │   ├── 04-IMPLEMENTATION-ROADMAP-AND-STRUCTURE.md
+│   ├── guides/
+│   │   ├── configuration.md
+│   │   ├── installation.md
+│   │   └── usage.md
 │   ├── vi/
+│   │   ├── guides/
+│   │   │   ├── configuration.md
+│   │   │   ├── installation.md
+│   │   │   └── usage.md
 │   │   ├── 00-OVERVIEW-AND-ARCHITECTURE.md
 │   │   ├── 01-CONFIG-AND-STORAGE-SPEC.md
 │   │   ├── 02-MCP-TOOLS-AND-PROTOCOL.md
@@ -67,4 +75,4 @@ agent-council-mcp/
 
 ## 4. Biên dịch và kết nối
 
-Xem [hướng dẫn bắt đầu nhanh](../../README.md) để biết cách biên dịch từ bản clone và cấu hình chung cho client MCP `stdio`. Xem [tham chiếu công cụ](02-MCP-TOOLS-AND-PROTOCOL.md) để biết quy trình phiên và cấu trúc dữ liệu.
+Xem [hướng dẫn cài đặt](guides/installation.md) cho Manual Setup và `npx` từ GitHub, kèm cấu hình MCP `stdio` chung cho từng cách. Xem [tham chiếu công cụ](02-MCP-TOOLS-AND-PROTOCOL.md) để biết quy trình phiên và cấu trúc dữ liệu.
